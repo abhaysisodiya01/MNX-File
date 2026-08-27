@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mind Mines — Brain Game</title>
+<style>
+*{box-sizing:border-box}
+:root{--bg:#080b14;--card:#111827;--card2:#172033;--text:#f8fafc;--muted:#94a3b8;--accent:#8b5cf6;--safe:#22c55e;--mine:#ef4444}
+body{
+ margin:0;min-height:100vh;font-family:Inter,system-ui,-apple-system,Segoe UI,sans-serif;
+ background:radial-gradient(circle at 50% -10%,#252044 0,#0d1220 42%,#06080f 100%);
+ color:var(--text);display:flex;justify-content:center;padding:24px;
+}
+.app{width:min(520px,100%);text-align:center}
+.badge{display:inline-block;padding:6px 12px;border:1px solid #303b55;border-radius:999px;color:#c4b5fd;background:#17152b;font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase}
+h1{margin:12px 0 4px;font-size:clamp(32px,8vw,48px);letter-spacing:-.04em}
+.sub{margin:0 0 20px;color:var(--muted)}
+.panel{
+ background:rgba(17,24,39,.78);border:1px solid #263149;border-radius:22px;
+ padding:16px;box-shadow:0 20px 60px rgba(0,0,0,.35);backdrop-filter:blur(12px)
+}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;margin-bottom:14px}
+.stat{background:#0b1120;border:1px solid #202b40;border-radius:14px;padding:10px}
+.stat b{display:block;font-size:20px}.stat span{font-size:11px;color:var(--muted);text-transform:uppercase}
+#timer.warn{color:#fbbf24}
+.grid{display:grid;grid-template-columns:repeat(5,1fr);gap:9px;max-width:430px;margin:auto}
+.tile{
+ aspect-ratio:1;border:1px solid #34415b;border-radius:14px;background:linear-gradient(145deg,#1b263b,#111827);
+ color:white;font-size:clamp(22px,7vw,32px);font-weight:800;cursor:pointer;
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.06),0 6px 14px rgba(0,0,0,.18);
+ transition:transform .12s,filter .12s,background .2s,border .2s;
+}
+.tile:hover:not(:disabled){transform:translateY(-2px);filter:brightness(1.15)}
+.tile:active:not(:disabled){transform:scale(.94)}
+.tile:disabled{cursor:default}
+.tile.safe{background:linear-gradient(145deg,#14532d,#166534);border-color:#22c55e;animation:pop .22s}
+.tile.mine{background:linear-gradient(145deg,#7f1d1d,#991b1b);border-color:#ef4444;animation:shake .35s}
+.tile.dim{opacity:.65}
+@keyframes pop{from{transform:scale(.7)}to{transform:scale(1)}}
+@keyframes shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-6px)}75%{transform:translateX(6px)}}
+.controls{display:flex;gap:10px;margin-top:15px}
+button.action{flex:1;border:0;border-radius:13px;padding:13px 16px;font-weight:800;font-size:14px;cursor:pointer}
+#newGame{background:linear-gradient(135deg,#8b5cf6,#6366f1);color:white}
+#reset{background:#1e293b;color:#dbeafe;border:1px solid #334155}
+.message{min-height:25px;margin:14px 0 2px;font-weight:700}
+.hint{color:var(--muted);font-size:12px;margin-top:14px}
+footer{color:#64748b;font-size:11px;margin-top:16px}
+@media(max-width:380px){body{padding:12px}.panel{padding:12px}.grid{gap:6px}.tile{border-radius:10px}}
+</style>
+</head>
+<body>
+<main class="app">
+  <span class="badge">🧠 Brain Training</span>
+  <h1>Mind Mines</h1>
+  <p class="sub">Find all 22 safe tiles. Every round is randomized.</p>
+
+  <section class="panel">
+    <div class="stats">
+      <div class="stat"><b id="safeCount">0/22</b><span>Safe</span></div>
+      <div class="stat"><b id="timer">01:00</b><span>Time</span></div>
+      <div class="stat"><b id="streak">0</b><span>Streak</span></div>
+    </div>
+
+    <div id="grid" class="grid" aria-label="25 tile Mines board"></div>
+
+    <div id="message" class="message">Tap a tile to start.</div>
+
+    <div class="controls">
+      <button class="action" id="newGame">🔀 New Game</button>
+      <button class="action" id="reset">↻ Reset Streak</button>
+    </div>
+    <div class="hint">25 tiles • 3 hidden mines • 22 safe • No real money or betting</div>
+  </section>
+  <footer>Mind Mines is an offline puzzle game made for fun and mental practice.</footer>
+</main>
+
+<script>
+const TOTAL=25, MINES=3, SAFE=22, LIMIT=60;
+let mines=new Set(), opened=0, active=false, timeLeft=LIMIT, timerId=null, streak=0;
+
+const grid=document.getElementById('grid');
+const safeCount=document.getElementById('safeCount');
+const timerEl=document.getElementById('timer');
+const streakEl=document.getElementById('streak');
+const message=document.getElementById('message');
+
+function beep(type){
+  try{
+    const C=window.AudioContext||window.webkitAudioContext;
+    if(!C)return;
+    const c=new C(),o=c.createOscillator(),g=c.createGain();
+    o.connect(g);g.connect(c.destination);
+    o.frequency.value=type==='mine'?120:type==='win'?700:440;
+    g.gain.setValueAtTime(.045,c.currentTime);
+    g.gain.exponentialRampToValueAtTime(.001,c.currentTime+.12);
+    o.start();o.stop(c.currentTime+.12);
+  }catch(e){}
+}
+function formatTime(s){return `00:${String(s).padStart(2,'0')}`}
+
+function startTimer(){
+ clearInterval(timerId);
+ timerId=setInterval(()=>{
+   timeLeft--;
+   timerEl.textContent=formatTime(timeLeft);
+   if(timeLeft<=10)timerEl.classList.add('warn');
+   if(timeLeft<=0){
+     clearInterval(timerId);active=false;
+     revealMines();
+     message.textContent='⏰ Time up! New combination ready.';
+     beep('mine');
+   }
+ },1000);
+}
+function makeMines(){
+ mines.clear();
+ while(mines.size<MINES) mines.add(Math.floor(Math.random()*TOTAL));
+}
+function build(){
+ makeMines(); opened=0;active=false;timeLeft=LIMIT;
+ clearInterval(timerId);timerEl.classList.remove('warn');
+ timerEl.textContent=formatTime(timeLeft);
+ safeCount.textContent='0/22';
+ message.textContent='Tap a tile to start.';
+ grid.innerHTML='';
+ for(let i=0;i<TOTAL;i++){
+   const b=document.createElement('button');
+   b.className='tile';b.dataset.i=i; b.setAttribute('aria-label',`Tile ${i+1}`);
+   b.addEventListener('click',()=>pick(b,i));
+   grid.appendChild(b);
+ }
+}
+function pick(btn,i){
+ if(btn.disabled)return;
+ if(!active){active=true;startTimer();message.textContent='Good luck — trust your choices!';}
+ btn.disabled=true;
+ if(mines.has(i)){
+   btn.textContent='💣';btn.classList.add('mine');
+   streak=0;streakEl.textContent=streak;
+   revealMines();clearInterval(timerId);active=false;
+   message.textContent='💥 Mine found! Streak reset. Try a fresh round.';
+   beep('mine');
+   return;
+ }
+ opened++;btn.textContent='✓';btn.classList.add('safe');
+ safeCount.textContent=`${opened}/22`;beep('safe');
+ if(opened===SAFE){
+   clearInterval(timerId);active=false;streak++;
+   streakEl.textContent=streak;
+   message.textContent=`🏆 Perfect! You cleared all 22 safe tiles in ${LIMIT-timeLeft}s.`;
+   revealMines(true);beep('win');
+ } else {
+   message.textContent=`Nice! ${SAFE-opened} safe tiles left.`;
+ }
+}
+function revealMines(win=false){
+ [...grid.children].forEach((b,i)=>{
+   if(mines.has(i)){
+     b.disabled=true;b.textContent='💣';
+     if(!win)b.classList.add('mine'); else b.classList.add('dim');
+   } else if(!b.disabled){b.disabled=true;b.classList.add('dim')}
+ });
+}
+document.getElementById('newGame').onclick=()=>build();
+document.getElementById('reset').onclick=()=>{streak=0;streakEl.textContent='0';build()};
+build();
+</script>
+</body>
+</html>
